@@ -44,7 +44,6 @@ if 'W with' in uname().machine:
     USE_CLK_GPOUT0 = True       # GPIO21/CLK_GPOUT1 is already in use
 else:
     FRACTIONAL_BITS = 7
-FRACTIONAL_BITS = 8
 
 if 'RP2040' in uname().machine:
     print("Running on RP2040")

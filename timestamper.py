@@ -156,26 +156,22 @@ def pio_relay():
 
 @rp2.asm_pio(set_init=rp2.PIO.OUT_LOW)
 def pio_fake_pps():
-    pull(block)                 # Pull the delay count (7987 for 8KHz) from TX FIFO into OSR
+    pull(block)                 # Pull the 'pulse length' (640_000-2=639_998 for 5ms at 128MHz)
+    mov(isr, osr)               # use ISR a 32-bit storage register
+
+    pull(block)                 # Pull the 'loop length' (128_000_000-pulse-8=127_359_994 for 1s at 128MHz)
     mov(x, osr)
 
     wrap_target()
-    pull(noblock)               # Optionally update the delay count:
+    pull(noblock)               # Optionally update the 'loop length':
                                 # 'A nonblocking PULL on an empty FIFO has the same effect as MOV OSR, X.'
     mov(x, osr)
 
-    set(pins, 1) [7]            # Drive pin HIGH for 8 cycles (1 ms at 8 kHz)
+    mov(y, isr)
+    set(pins, 1)                # Drive pin HIGH for programmable length
+    label("delay_pulse")
+    jmp(y_dec, "delay_pulse")
     set(pins, 0)
-    '''
-    set(pins, 1)                # Or drive 4 pulses in quick succession
-    set(pins, 0)
-    set(pins, 1)
-    set(pins, 0)
-    set(pins, 1)
-    set(pins, 0)
-    set(pins, 1)
-    set(pins, 0) [1]
-    '''
 
     mov(y, x)
     label("delay_loop")
@@ -499,17 +495,19 @@ if __name__ == "__main__":
         mem32[j] = (mem32[j] & 0xFFFCFFFF) + (INVERT[i] << 16)
 
     if i < 2:
-        # Fake 1PPS output for testing, last SM of PIO-1
+        # Fake PPS output for testing, last SM of PIO-1
         print("Enabling Fake PPS output")
-        trigs.append(rp2.StateMachine(RELAY_OFFSET + 2, pio_fake_pps, freq=8_000,
+        trigs.append(rp2.StateMachine(RELAY_OFFSET + 2, pio_fake_pps, freq=128_000_000,
                                set_base=Pin(FAKE_PPS_GPIO)))
-        trigs[i+1].put(7987)
+        trigs[i+1].put(639_998)         # Pulse = 5ms
+        trigs[i+1].put(127_359_994)     # Loop  = 1s
     elif i == 2:
         # Fake 1PPS output for testing, last SM of PIO-2
         print("Enabling Fake PPS output")
-        trigs.append(rp2.StateMachine(RELAY_OFFSET + 3, pio_fake_pps, freq=8_000,
+        trigs.append(rp2.StateMachine(RELAY_OFFSET + 3, pio_fake_pps, freq=128_000_000,
                                set_base=Pin(FAKE_PPS_GPIO)))
-        trigs[i+1].put(7987)
+        trigs[i+1].put(639_998)         # Pulse = 5ms
+        trigs[i+1].put(127_359_994)     # Loop  = 1s
 
     print("Starting Trigger StateMachines, confirm sync'ed to 1us tick")
     for m in trigs:

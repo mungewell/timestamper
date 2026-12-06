@@ -594,14 +594,18 @@ if __name__ == "__main__":
     while True:
         for i in range(len(sync)):
             if timestamps[i].blend_fifos(relays[i], trigs[i]):
-                print("%d : 0x%16.16x = %s" % (i, timestamps[i].value, timestamps[i].display()), end="")
+                print("%d : 0x%16.16x = %s (" % (i, timestamps[i].value, timestamps[i].display()), end="")
+
                 if i == 0:
                     d = len(timestamps) - 1
                 else:
                     d = i - 1
+
+                if timestamps[i].value is not None and timestamps[i].prev is not None:
+                    print(" %d'->%d: %s" % ( \
+                        i, i, timestamps[i].display(timestamps[i].prev)), end="")
                 if timestamps[i].value is not None and timestamps[d].value is not None:
-                    print(" (%d'->%d: %s %d->%d: %s )" % ( \
-                        i, i, timestamps[i].display(timestamps[i].prev), \
-                        i, d, timestamps[i].display(timestamps[d].value)))
-                else:
-                    print()
+                    print(" %d->%d: %s" % ( \
+                        i, d, timestamps[i].display(timestamps[d].value)), end="")
+
+                print(" )")

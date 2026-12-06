@@ -36,6 +36,8 @@ TRIGGERS = [15,14]          # pico gpio15 (physical pin 20)
 #TRIGGERS = [15,14,16]
 #TRIGGERS = [15,14,16,17]
 
+INVERT = [False, False, False, False]
+
 # optional test output, available if less than 4 triggers
 FAKE_PPS_GPIO = 13          # Pico GPIO13 (physical pin 17)
 
@@ -491,6 +493,10 @@ if __name__ == "__main__":
     for i in range(len(sync)):
         trigs.append(rp2.StateMachine(TRIGGER_OFFSET + i, pio_detect_rising_counter, \
                     freq=freq(), jmp_pin=Pin(TRIGGERS[i])))
+
+        # Invert the input trigger sense, via the GPIOx_CTRL register function
+        j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
+        mem32[j] = (mem32[j] & 0xFFFCFFFF) + (INVERT[i] << 16)
 
     if i < 2:
         # Fake 1PPS output for testing, last SM of PIO-1

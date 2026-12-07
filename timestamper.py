@@ -32,11 +32,11 @@ USE_CLK_GPOUT0 = False      # or use CLK_GPOUT1 instead
 RELAY_OFFSET = 5            # SM1 of PIO-1 block
 TRIGGER_OFFSET = 2          # SM2 of PIO-0 block
 
-TRIGGERS = [15,14]          # pico gpio15 (physical pin 20)
-#TRIGGERS = [15,14,16]
-#TRIGGERS = [15,14,16,17]
+TRIGGERS = [14,15]          # pico gpio15 (physical pin 20)
+#TRIGGERS = [14,15,16]
+#TRIGGERS = [14,15,16,17]
 
-INVERT = [False, False, False, False]
+INVERT = [True, False, False, False]
 
 # optional test output, available if less than 4 triggers
 FAKE_PPS_GPIO = 13          # Pico GPIO13 (physical pin 17)
@@ -207,14 +207,15 @@ class timestamp(object):
         self.locked = None
         self.correlation = 0xAAAAAAAA
 
-    def purge_fifos(self, sm_usec, sm_pio):
+    def purge_fifos(self, sm_usec, sm_pio, reset=False):
         if sm_usec.rx_fifo() or sm_pio.rx_fifo():
             while sm_usec.rx_fifo():
                 data = sm_usec.get()
             while sm_pio.rx_fifo():
                 data = sm_pio.get()
 
-        self.reset_lock()
+        if reset:
+            self.reset_lock()
 
     def blend_fifos(self, sm_usec, sm_pio):
         usec_data = None
@@ -229,7 +230,7 @@ class timestamp(object):
             else:
                 # something went very wrong...
                 print("Something bad happened!")
-                self.purge_fifos(sm_usec, sm_pio)
+                self.purge_fifos(sm_usec, sm_pio, True)
                 return False
 
         if usec_data is not None and pio_data is not None:
@@ -274,7 +275,7 @@ class timestamp(object):
 
         s_value = str(value >> FRACTIONAL_BITS)
         if self.locked is None:
-            return s_value
+            return("%s%s" % ("-" if neg else "", s_value))
 
         return("%s%s.%s" % ("-" if neg else "", s_value, \
                 ("{:.9f}".format((value & ((1<<FRACTIONAL_BITS)-1)) * \
@@ -501,6 +502,15 @@ if __name__ == "__main__":
                                set_base=Pin(FAKE_PPS_GPIO)))
         trigs[i+1].put(639_998)         # Pulse = 5ms
         trigs[i+1].put(127_359_994)     # Loop  = 1s
+        '''
+        # 1KHz output, 50% duty
+        trigs[i+1].put(63994)           # Pulse = 50% duty
+        trigs[i+1].put(63998)           # Loop  = 1KHz
+
+        # 1MHz output, 50% duty
+        trigs[i+1].put(62)              # Pulse = 50% duty
+        trigs[i+1].put(58)              # Loop  = 1MHz
+        '''
     elif i == 2:
         # Fake 1PPS output for testing, last SM of PIO-2
         print("Enabling Fake PPS output")

@@ -37,6 +37,7 @@ TRIGGERS = [14,15]          # pico gpio15 (physical pin 20)
 #TRIGGERS = [14,15,16,17]
 
 INVERT = [True, False, False, False]
+GATE = True
 
 # optional test output, available if less than 4 triggers
 FAKE_PPS_GPIO = 13          # Pico GPIO13 (physical pin 17)
@@ -207,15 +208,32 @@ class timestamp(object):
         self.locked = None
         self.correlation = 0xAAAAAAAA
 
-    def purge_fifos(self, sm_usec, sm_pio, reset=False):
-        if sm_usec.rx_fifo() or sm_pio.rx_fifo():
+    def flush_fifos(self, sm_usec, sm_pio, purge=False):
+        e = False
+        c = sm_usec.rx_fifo()
+        if c == 4:
+            c += sm_usec.tx_fifo()
+        if c == 8:
+            e = True
+
+        if purge:
+            # forcefully remove everything
             while sm_usec.rx_fifo():
                 data = sm_usec.get()
             while sm_pio.rx_fifo():
                 data = sm_pio.get()
+        else:
+            for i in range(c):
+                if sm_usec.rx_fifo():
+                    sm_usec.get()
+                else:
+                    e = True
+                if sm_pio.rx_fifo():
+                    sm_pio.get()
+                else:
+                    e = True
 
-        if reset:
-            self.reset_lock()
+        return e
 
     def blend_fifos(self, sm_usec, sm_pio):
         usec_data = None
@@ -230,7 +248,7 @@ class timestamp(object):
             else:
                 # something went very wrong...
                 print("Something bad happened!")
-                self.purge_fifos(sm_usec, sm_pio, True)
+                self.flush_fifos(sm_usec, sm_pio, True)
                 return False
 
         if usec_data is not None and pio_data is not None:
@@ -265,6 +283,8 @@ class timestamp(object):
 
     def display(self, ref = None):
         neg = False
+        if self.value is None:
+            return ""
         if ref is None:
             value = self.value
         else:
@@ -384,10 +404,6 @@ if __name__ == "__main__":
         exit(1)
     print("CPU Freq:", freq())
 
-    # Turn off the Pull-up/Pull-down resistors
-    for i in TRIGGERS:
-        pin = Pin(i, Pin.IN)
-
     # Set up the state machines to run as fast a possible
     print("Setting up StateMachines")
     sync = []
@@ -488,12 +504,18 @@ if __name__ == "__main__":
 
     trigs = []
     for i in range(len(sync)):
+        # Set pull up/pull down resistors
+        if INVERT[i]:
+            pin = Pin(TRIGGERS[i], Pin.IN, Pin.PULL_UP)
+        else:
+            pin = Pin(TRIGGERS[i], Pin.IN, Pin.PULL_DOWN)
+
         trigs.append(rp2.StateMachine(TRIGGER_OFFSET + i, pio_detect_rising_counter, \
                     freq=freq(), jmp_pin=Pin(TRIGGERS[i])))
 
         # Invert the input trigger sense, via the GPIOx_CTRL register function
         j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
-        mem32[j] = (mem32[j] & 0xFFFCFFFF) + (INVERT[i] << 16)
+        mem32[j] = (mem32[j] & 0xFFFCFFFF) + (INVERT[i] << 16) + (GATE << 17)
 
     if i < 2:
         # Fake PPS output for testing, last SM of PIO-1
@@ -537,6 +559,8 @@ if __name__ == "__main__":
         #print("Waiting... Instruction 0x%8.8x" % inst)
 
     print("Shutdown Sync SM, reconfigure and restart")
+    dma_relay[0].close()
+    dma_detect[0].close()
     for m in sync:
         m.active(0)
         m.restart()
@@ -547,18 +571,23 @@ if __name__ == "__main__":
         mem32[PIO1_BASE+0xFC] = (mem32[PIO1_BASE+0xFC] & 0xE0FFFFFF) | (TRIGGERS[2] << 24)
 
     for m in sync:
-        m.put(0)                    # trigger DMA every occurance
+        # flush any left over FIFO contents
+        while m.rx_fifo():
+            m.get()
+
+        m.put(0)                    # trigger DMA every trigger occurance
         m.active(1)
 
     # reconfigure DMA to read 1us counter and restart it
-    dma_relay[0].close()
-    dma_detect[0].close()
-
     dma_relay = []
     dma_detect = []
     dma_relay_ctrl = []
     dma_detect_ctrl = []
 
+    '''
+    for m in relays:
+        print("Before DMA init", m.rx_fifo(), m.tx_fifo())
+    '''
     for i in range(len(sync)):
         dma_relay.append(rp2.DMA())
         dma_detect.append(rp2.DMA())
@@ -599,26 +628,43 @@ if __name__ == "__main__":
             trigger=True)
 
 
+    for m in relays:
+        print("FIFO After DMA init:", m.rx_fifo(), m.tx_fifo())
+        while m.rx_fifo():
+            m.get()     # don't understand how FIFO is set with inverted trigger?
+
     # create timestamp objects
+    print("Go...")
     timestamps = []
     for i in range(len(sync)):
         timestamps.append(timestamp())
-        timestamps[i].purge_fifos(relays[i], trigs[i])
+
+        # and 'open' gate for each
+        j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
+        mem32[j] = (mem32[j] & 0xFFFDFFFF)
+
+    '''
+    sleep(2)
+    # test flush mechanism
+    for i in range(len(sync)):
+        print("flush %d: %d" % (i, timestamps[i].flush_fifos(relays[i], trigs[i])))
+    '''
 
     while True:
         for i in range(len(sync)):
-            if timestamps[i].blend_fifos(relays[i], trigs[i]):
+            if not timestamps[i].blend_fifos(relays[i], trigs[i]):
+                continue
+            if timestamps[i].value is not None:
                 print("%d : 0x%16.16x = %s (" % (i, timestamps[i].value, timestamps[i].display()), end="")
+                if timestamps[i].prev is not None:
+                    print(" %d'->%d: %s" % ( \
+                        i, i, timestamps[i].display(timestamps[i].prev)), end="")
 
                 if i == 0:
                     d = len(timestamps) - 1
                 else:
                     d = i - 1
-
-                if timestamps[i].value is not None and timestamps[i].prev is not None:
-                    print(" %d'->%d: %s" % ( \
-                        i, i, timestamps[i].display(timestamps[i].prev)), end="")
-                if timestamps[i].value is not None and timestamps[d].value is not None:
+                if timestamps[d].value is not None:
                     print(" %d->%d: %s" % ( \
                         i, d, timestamps[i].display(timestamps[d].value)), end="")
 

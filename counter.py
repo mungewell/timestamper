@@ -114,6 +114,13 @@ def pio_counter():
     jmp(pin, "wait_for_low")
     jmp("start")
 
+@rp2.asm_pio(set_init=rp2.PIO.OUT_LOW)
+def pio_hyper_fast():
+    wrap_target()
+    set(pins, 1)
+    set(pins, 0)
+    wrap()                      # wraps in zero time
+
 #---------------------------------------------
 
 dma_trashcan = bytearray(4)
@@ -204,6 +211,10 @@ if __name__ == "__main__":
     mem32[j] = (mem32[j] & 0xFFFDFFFF)
 
     # generate test signal
+    '''
+    sm.append(rp2.StateMachine(2, pio_hyper_fast, freq=freq()//2,
+                           set_base=Pin(TRIGGER-1)))
+    '''
     sm.append(rp2.StateMachine(2, pio_fake_pps, freq=128_000_000,
                            set_base=Pin(TRIGGER-1)))
     '''

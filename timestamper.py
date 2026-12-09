@@ -157,23 +157,22 @@ def pio_relay():
 
 @rp2.asm_pio(set_init=rp2.PIO.OUT_LOW)
 def pio_fake_pps():
-    pull(block)                 # Pull the 'pulse length' (640_000-2=639_998 for 5ms at 128MHz)
+    pull(block)                 # Pull the 'pulse length' (640_000-4=639_996 for 5ms at 128MHz)
     mov(isr, osr)               # use ISR a 32-bit storage register
 
-    pull(block)                 # Pull the 'loop length' (128_000_000-pulse-8=127_359_994 for 1s at 128MHz)
+    pull(block)                 # Pull the 'loop length' (128_000_000-pulse-6=127_359_996 for 1s at 128MHz)
     mov(x, osr)
 
     wrap_target()
-    pull(noblock)               # Optionally update the 'loop length':
-                                # 'A nonblocking PULL on an empty FIFO has the same effect as MOV OSR, X.'
-    mov(x, osr)
-
     mov(y, isr)
-    set(pins, 1)                # Drive pin HIGH for programmable length
+    set(pins, 1)                # Drive output pin HIGH for pre-programmed 'pulse length'
     label("delay_pulse")
     jmp(y_dec, "delay_pulse")
-    set(pins, 0)
 
+    pull(noblock)               # Optionally update the 'loop length':
+    mov(x, osr)                 # 'A nonblocking PULL on an empty FIFO has the same effect as MOV OSR, X.'
+
+    set(pins, 0)                # Drive output pin LOW for re-programmable 'loop length'
     mov(y, x)
     label("delay_loop")
     jmp(y_dec, "delay_loop")
@@ -522,16 +521,17 @@ if __name__ == "__main__":
         print("Enabling Fake PPS output")
         trigs.append(rp2.StateMachine(RELAY_OFFSET + 2, pio_fake_pps, freq=128_000_000,
                                set_base=Pin(FAKE_PPS_GPIO)))
-        trigs[i+1].put(639_998)         # Pulse = 5ms
-        trigs[i+1].put(127_359_994)     # Loop  = 1s
+        trigs[i+1].put(639_996)         # Pulse = 5ms
+        trigs[i+1].put(127_359_996)     # Loop  = 1s
+
         '''
         # 1KHz output, 50% duty
-        trigs[i+1].put(63994)           # Pulse = 50% duty
-        trigs[i+1].put(63998)           # Loop  = 1KHz
+        trigs[i+1].put(63996)           # Pulse = 50% duty
+        trigs[i+1].put(63996)           # Loop  = 1KHz
 
         # 1MHz output, 50% duty
-        trigs[i+1].put(62)              # Pulse = 50% duty
-        trigs[i+1].put(58)              # Loop  = 1MHz
+        trigs[i+1].put(64)              # Pulse = 50% duty
+        trigs[i+1].put(56)              # Loop  = 1MHz
         '''
     elif i == 2:
         # Fake 1PPS output for testing, last SM of PIO-2

@@ -77,8 +77,8 @@ def pio_fake_pps():
 
     wrap_target()
     mov(y, isr)
-    set(pins, 1)                # Drive output pin HIGH for pre-programmed 'pulse length'
     push(noblock)               # signal start of HIGH for optional DMA trigger
+    set(pins, 1)                # Drive output pin HIGH for pre-programmed 'pulse length'
     mov(isr, y)
 
     label("delay_pulse")
@@ -88,8 +88,8 @@ def pio_fake_pps():
     mov(x, osr)                 # 'A nonblocking PULL on an empty FIFO has the same effect as MOV OSR, X.'
     mov(y, isr)
 
-    set(pins, 0)                # Drive output pin LOW for re-programmable 'loop length'
     push(noblock)               # signal start of HIGH for optional DMA trigger
+    set(pins, 0)                # Drive output pin LOW for re-programmable 'loop length'
     mov(isr, y)
     mov(y, x)
 
@@ -135,7 +135,7 @@ def pps_handler(pin):
         sm[1].exec("push()")
         if sm[1].rx_fifo():
             count = (sm[1].get() ^ 0xFFFFFFFF)
-            #print("Counter 0x%8.8x" % count)
+            print("Counter %d" % count)
             if count:
                 print("Frequency = %f Hz" % (count / gtime))
 

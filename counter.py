@@ -134,24 +134,21 @@ def pps_handler(pin):
     '''
 
     if pps.value():
-        print("Gate Closed (%f s)" % gtime)
-
         # read the count (X register)
         sm[1].active(0)
         sm[1].exec("mov(isr, x)")
         sm[1].exec("push()")
         if sm[1].rx_fifo():
             count = ((sm[1].get() ^ 0xFFFFFFFF) + 1) & 0xFFFFFFFF
-            print("Counter %d" % count)
+            print("Counter %d (%f s)" % (count, gtime))
             if count:
                 print("Frequency = %f Hz" % (count / gtime))
 
         # clear the count (X register)
         sm[1].exec("set(x,0)")
         sm[1].active(1)
-
     else:
-        print("Gate Open")
+        print()
 
 if __name__ == "__main__":
     global pps, sm, gtime

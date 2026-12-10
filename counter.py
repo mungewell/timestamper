@@ -195,11 +195,25 @@ if __name__ == "__main__":
     sm.append(rp2.StateMachine(0, pio_fake_pps, freq=128_000_000,
                            set_base=Pin(FAKE_PPS_GPIO)))
     sm[0].put(6_399_993)        # process time = 50ms
+    '''
+    sm[0].put(12_799_992)       # gate time = 0.1s
+    gtime = 0.1
+    sm[0].put(25_599_992)       # gate time = 0.2s
+    gtime = 0.2
+    sm[0].put(63_999_992)       # gate time = 0.5s
+    gtime = 0.5
+    '''
     sm[0].put(127_999_992)      # gate time = 1s
     gtime = 1.0
     '''
+    sm[0].put(639_999_992)      # gate time = 2s
+    gtime = 2.0
+    sm[0].put(1_279_999_992)    # gate time = 5s
+    gtime = 5.0
     sm[0].put(1_279_999_992)    # gate time = 10s
     gtime = 10.0
+    sm[0].put(2_559_999_992)    # gate time = 20s
+    gtime = 20.0
     '''
 
     # Counter Statemachine

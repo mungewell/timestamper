@@ -141,7 +141,7 @@ def pps_handler(pin):
         sm[1].exec("mov(isr, x)")
         sm[1].exec("push()")
         if sm[1].rx_fifo():
-            count = (sm[1].get() ^ 0xFFFFFFFF)
+            count = ((sm[1].get() ^ 0xFFFFFFFF) + 1) & 0xFFFFFFFF
             print("Counter %d" % count)
             if count:
                 print("Frequency = %f Hz" % (count / gtime))

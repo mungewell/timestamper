@@ -34,9 +34,8 @@ TRIGGER_OFFSET = 2          # SM2 of PIO-0 block
 
 TRIGGERS = [14,15]          # pico gpio15 (physical pin 20)
 #TRIGGERS = [14,15,16]
-#TRIGGERS = [14,15,16,17]
 
-INVERT = [True, False, False, False]
+INVERT = [True, False, False]
 GATE = True
 
 # optional test output, available if less than 4 triggers
@@ -54,6 +53,7 @@ if 'RP2040' in uname().machine:
     CLOCKS_BASE = 0x40008000
     IO_BANK0_BASE = 0x40014000
     TIMERBASE = 0x40054000
+    DMA_BASE = 0x50000000
     PIO0_BASE = 0x50200000
     PIO1_BASE = 0x50300000
 
@@ -69,6 +69,7 @@ else:
     IO_BANK0_BASE = 0x40028000
     TIMERBASE = 0x400b0000      # Timer0
     #TIMERBASE = 0x400b8000      # Timer1
+    DMA_BASE = 0x50000000
     PIO0_BASE = 0x50200000
     PIO1_BASE = 0x50300000
 
@@ -107,7 +108,7 @@ def pio_sync_gpclk():
     jmp(pin, "wait_for_low")
     jmp("wait_for_high2")
 
-@rp2.asm_pio(out_init=rp2.PIO.OUT_LOW, fifo_join=rp2.PIO.JOIN_RX)
+@rp2.asm_pio(out_init=rp2.PIO.OUT_LOW)
 def pio_detect_rising_counter():
     mov(x, null)
     jmp(x_dec, "sync_1")
@@ -379,6 +380,12 @@ def nudge_lock(sm):
 
 dma_trashcan = bytearray(4)
 
+dma_change_bit = bytearray(4)
+if 'RP2040' in uname().machine:
+    dma_change_bit[2] = 0x02            # DREQ equiv to 0x04 << 15
+else:
+    dma_change_bit[2] = 0x08            # DREQ equiv to 0x04 << 17
+
 if __name__ == "__main__":
     # set the CPU clock, to allow PIO cycle to match to 1us
     if FRACTIONAL_BITS == 7:
@@ -412,22 +419,42 @@ if __name__ == "__main__":
 
     # Set up the state machines to run as fast a possible
     print("Setting up StateMachines")
-    sync = []
-    treq_sel = [4,5,14,15]
     if USE_CLK_GPOUT0:
         gpoutx = 21
     else:
         gpoutx = 23
 
-    for i in range(min(2,len(TRIGGERS))):
-        sync.append(rp2.StateMachine(i, pio_sync_gpclk, freq=freq(),
-                jmp_pin=Pin(gpoutx if i==0 else TRIGGERS[i])))
-    if len(TRIGGERS) > 2 and 'RP2350' in uname().machine:
-        # move relays to 3rd PIO block
-        RELAY_OFFSET = 8
-        for i in range(len(TRIGGERS)-2):
-            sync.append(rp2.StateMachine(6+i, pio_sync_gpclk, freq=freq(),
-                    jmp_pin=Pin(gpoutx if i==0 else TRIGGERS[2+i])))
+    trigs = []
+    for i in range(len(TRIGGERS)):
+        # Set pull up/pull down resistors
+        if INVERT[i]:
+            pin = Pin(TRIGGERS[i], Pin.IN, Pin.PULL_UP)
+        else:
+            pin = Pin(TRIGGERS[i], Pin.IN, Pin.PULL_DOWN)
+
+        trigs.append(rp2.StateMachine(i, pio_detect_rising_counter, \
+                    freq=freq(), jmp_pin=Pin(TRIGGERS[i])))
+
+        # pre-load (un-used) TX_FIFOs so there's only 1 space left in each
+        trigs[i].put(0)
+        trigs[i].put(0)
+        trigs[i].put(0)
+
+        # Invert the input trigger sense, via the GPIOx_CTRL register function
+        j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
+        mem32[j] = (mem32[j] & 0xFFFCFFFF) + (INVERT[i] << 16) + (GATE << 17)
+
+    relays = []
+    for i in range(len(trigs)):
+        relays.append(rp2.StateMachine(RELAY_OFFSET + i, pio_relay, freq=freq()))
+    for m in relays:
+        m.active(1)
+
+    print("Setting up SYNC")
+    sync = []
+    for i in range(1):      # only need one, but leave code structured for more
+        sync.append(rp2.StateMachine(3+i, pio_sync_gpclk, freq=freq(),
+                jmp_pin=Pin(gpoutx)))
 
     # 'detect' only triggers DMA every x inputs, to give script time to process
     sync[0].put(2_000)
@@ -435,12 +462,6 @@ if __name__ == "__main__":
     if len(sync) > 2:
         sync[2].put(2_000)
         sync[2].active(1)
-
-    relays = []
-    for i in range(len(sync)):
-        relays.append(rp2.StateMachine(RELAY_OFFSET + i, pio_relay, freq=freq()))
-    for m in relays:
-        m.active(1)
 
     # Security system disables DMA access by default... re-enable it
     if 'RP2350' in uname().machine:
@@ -458,7 +479,6 @@ if __name__ == "__main__":
     dma_relay_ctrl = []
     dma_detect_ctrl = []
 
-    #for i in range(len(sync)):
     for i in range(1):                      # Only need to use 1 sync sm to align CLK_GPOUTx:
         dma_relay.append(rp2.DMA())
         dma_detect.append(rp2.DMA())
@@ -474,7 +494,7 @@ if __name__ == "__main__":
             enable=True))
 
         dma_detect_ctrl.append(dma_detect[i].pack_ctrl(
-            treq_sel=treq_sel[i],           # rate limit to DREQ_PIO0_RX0, etc
+            treq_sel=7,                     # rate limit to DREQ_PIO0_RX3
             size=2,                         # 4-byte transfers
             inc_read=False,                 # Don't Increment read address each time you send
             inc_write=False,                # Write address stays the same (the Pio TX-FIFO)
@@ -498,7 +518,7 @@ if __name__ == "__main__":
             ctrl=dma_detect_ctrl[i],
             trigger=True)
 
-        # repeated attempts to enable 1us counter output, may fail
+        # repeated attempts to align with 1us clock, may fail
         for j in range(5, 0, -1):
             if nudge_lock(relays[i]) == True:
                 break
@@ -507,46 +527,6 @@ if __name__ == "__main__":
                 exit(1)
 
         dma_detect[i].active(0)
-
-    trigs = []
-    for i in range(len(sync)):
-        # Set pull up/pull down resistors
-        if INVERT[i]:
-            pin = Pin(TRIGGERS[i], Pin.IN, Pin.PULL_UP)
-        else:
-            pin = Pin(TRIGGERS[i], Pin.IN, Pin.PULL_DOWN)
-
-        trigs.append(rp2.StateMachine(TRIGGER_OFFSET + i, pio_detect_rising_counter, \
-                    freq=freq(), jmp_pin=Pin(TRIGGERS[i])))
-
-        # Invert the input trigger sense, via the GPIOx_CTRL register function
-        j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
-        mem32[j] = (mem32[j] & 0xFFFCFFFF) + (INVERT[i] << 16) + (GATE << 17)
-
-    if i < 2:
-        # Fake PPS output for testing, last SM of PIO-1
-        print("Enabling Fake PPS output")
-        trigs.append(rp2.StateMachine(RELAY_OFFSET + 2, pio_fake_pps, freq=128_000_000,
-                               set_base=Pin(FAKE_PPS_GPIO)))
-        trigs[i+1].put(639_993)         # Pulse = 5ms
-        trigs[i+1].put(127_359_994)     # Loop  = 1s
-
-        '''
-        # 1KHz output, 50% duty
-        trigs[i+1].put(63993)           # Pulse = 50% duty
-        trigs[i+1].put(63994)           # Loop  = 1KHz
-
-        # 1MHz output, 50% duty
-        trigs[i+1].put(61)              # Pulse = 50% duty
-        trigs[i+1].put(54)              # Loop  = 1MHz
-        '''
-    elif i == 2:
-        # Fake 1PPS output for testing, last SM of PIO-2
-        print("Enabling Fake PPS output")
-        trigs.append(rp2.StateMachine(RELAY_OFFSET + 3, pio_fake_pps, freq=128_000_000,
-                               set_base=Pin(FAKE_PPS_GPIO)))
-        trigs[i+1].put(639_998)         # Pulse = 5ms
-        trigs[i+1].put(127_359_994)     # Loop  = 1s
 
     print("Starting Trigger StateMachines, confirm sync'ed to 1us tick")
     for m in trigs:
@@ -565,85 +545,96 @@ if __name__ == "__main__":
             break
         #print("Waiting... Instruction 0x%8.8x" % inst)
 
-    print("Shutdown Sync SM, reconfigure and restart")
+    print("Shutdown Sync SM")
     dma_relay[0].close()
     dma_detect[0].close()
     for m in sync:
         m.active(0)
-        m.restart()
 
-    # reset SM's JmpPin to match TRIGGERS
-    mem32[PIO0_BASE+0xCC] = (mem32[PIO0_BASE+0xCC] & 0xE0FFFFFF) | (TRIGGERS[0] << 24)
-    if len(sync) > 2:
-        mem32[PIO1_BASE+0xFC] = (mem32[PIO1_BASE+0xFC] & 0xE0FFFFFF) | (TRIGGERS[2] << 24)
+    testsm = []
+    for i in range(1):
+        # Fake PPS output for testing, last SM of PIO0
+        print("Enabling Fake PPS output")
+        testsm.append(rp2.StateMachine(4, pio_fake_pps, freq=128_000_000,
+                               set_base=Pin(FAKE_PPS_GPIO)))
+        testsm[i].put(639_993)          # Pulse = 5ms
+        testsm[i].put(127_359_994)      # Loop  = 1s
+        '''
+        # 1KHz output, 50% duty
+        testsm[i].put(63993)            # Pulse = 50% duty
+        testsm[i].put(63994)            # Loop  = 1KHz
 
-    for m in sync:
-        # flush any left over FIFO contents
-        while m.rx_fifo():
-            m.get()
+        # 1MHz output, 50% duty
+        testsm[i].put(61)               # Pulse = 50% duty
+        testsm[i].put(54)               # Loop  = 1MHz
+        '''
 
-        m.put(0)                    # trigger DMA every trigger occurance
+    for m in testsm:
         m.active(1)
 
-    # reconfigure DMA to read 1us counter and restart it
-    dma_relay = []
-    dma_detect = []
-    dma_relay_ctrl = []
-    dma_detect_ctrl = []
+    # configure multiple DMA to read 1us counter and restart them
+    dma_override = []
+    dma_setdreq = []
+    dma_timestamp = []
 
-    '''
-    for m in relays:
-        print("Before DMA init", m.rx_fifo(), m.tx_fifo())
-    '''
-    for i in range(len(sync)):
-        dma_relay.append(rp2.DMA())
-        dma_detect.append(rp2.DMA())
+    dma_override_ctrl = []
+    dma_setdreq_ctrl = []
+    dma_timestamp_ctrl = []
+
+    for i in range(len(trigs)):
+        dma_override.append(rp2.DMA())
+        dma_setdreq.append(rp2.DMA())
+        dma_timestamp.append(rp2.DMA())
 
         # configure DMA to read current watchdog count when triggered
-        dma_relay_ctrl.append(dma_relay[i].pack_ctrl(
+        dma_override_ctrl.append(dma_override[i].pack_ctrl(
             size=2,                         # 4-byte transfers
-            inc_read=False,                 # Don't Increment read address each time you send
-            inc_write=False,                # Write address stays the same (the Pio TX-FIFO)
-
-            high_pri = True,
-            chain_to = dma_detect[i].channel,
+            inc_read=False,
+            inc_write=False,
+            chain_to = dma_setdreq[i].channel,
             enable=True))
 
-        dma_detect_ctrl.append(dma_detect[i].pack_ctrl(
-            treq_sel=treq_sel[i],           # rate limit to DREQ_PIO0_RX0, etc
+        dma_setdreq_ctrl.append(dma_setdreq[i].pack_ctrl(
+            treq_sel=4+i,                   # DREQ_PIO0_RX0 (auto-switched to/from DREQ_PIO0_TX0)
             size=2,                         # 4-byte transfers
-            inc_read=False,                 # Don't Increment read address each time you send
-            inc_write=False,                # Write address stays the same (the Pio TX-FIFO)
-
-            high_pri = True,
-            chain_to = dma_relay[i].channel,
+            inc_read=False,
+            inc_write=False,
+            chain_to = dma_timestamp[i].channel,
             enable=True))
 
-        # Begin data transfer:
-        dma_relay[i].config(
-            read=TIMERBASE + 0x28,          # Address of TIMERAWL Register (u-sec counter)
-            write=relays[i],                # relay's tx_fifo(),
+        dma_timestamp_ctrl.append(dma_timestamp[i].pack_ctrl(
+            size=2,                         # 4-byte transfers
+            inc_read=False,
+            inc_write=False,
+            chain_to = dma_override[i].channel,
+            enable=True))
+
+        # enable (in reverse order)
+        dma_timestamp[i].config(
+            read=TIMERBASE + 0x28,                  # address of timerawl register (u-sec counter)
+            write=relays[i],
             count=1,
-            ctrl=dma_relay_ctrl[i],
+            ctrl=dma_timestamp_ctrl[i],
             trigger=False)
 
-        dma_detect[i].config(
-            read=sync[i],                   # rx_fifo(),
-            write=dma_trashcan,             # discard data...
+        dma_setdreq[i].config(
+            read=dma_change_bit,                                    # sets to DREQ_PIO0_RXx
+            write=DMA_BASE+0x200c+(0x40*dma_setdreq[i].channel),    # atomic SET of CHx_CTRL_TRIG
+            count=2,                                # 2x, so it waits for new DREQ token from PIO
+            ctrl=dma_setdreq_ctrl[i],
+            trigger=False)
+
+        dma_override[i].config(
+            read=dma_change_bit,                                    # sets to DREQ_PIO0_TXx
+            write=DMA_BASE+0x300c+(0x40*dma_setdreq[i].channel),    # atomic CLEAR of CHx_CTRL_TRIG
             count=1,
-            ctrl=dma_detect_ctrl[i],
+            ctrl=dma_override_ctrl[i],
             trigger=True)
-
-
-    for m in relays:
-        print("FIFO After DMA init:", m.rx_fifo(), m.tx_fifo())
-        while m.rx_fifo():
-            m.get()     # don't understand how FIFO is set with inverted trigger?
 
     # create timestamp objects
     print("Go...")
     timestamps = []
-    for i in range(len(sync)):
+    for i in range(len(trigs)):
         timestamps.append(timestamp())
 
         # and 'open' gate for each
@@ -653,16 +644,16 @@ if __name__ == "__main__":
     '''
     sleep(2)
     # test flush mechanism
-    for i in range(len(sync)):
+    for i in range(len(trigs)):
         print("flush %d: %d" % (i, timestamps[i].flush_fifos(relays[i], trigs[i])))
     '''
 
     while True:
-        for i in range(len(sync)):
+        for i in range(len(trigs)):
             if not timestamps[i].blend_fifos(relays[i], trigs[i]):
                 continue
             if timestamps[i].value is not None:
-                print("%d : 0x%16.16x = %s (" % (i, timestamps[i].value, timestamps[i].display()), end="")
+                print("%d : 0x%10.10x = %s (" % (i, timestamps[i].value, timestamps[i].display()), end="")
                 if timestamps[i].prev is not None:
                     print(" %d'->%d: %s" % ( \
                         i, i, timestamps[i].display(timestamps[i].prev)), end="")

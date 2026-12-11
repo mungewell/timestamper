@@ -67,18 +67,17 @@ else:
 
 #---------------------------------------------
 
-@rp2.asm_pio(set_init=rp2.PIO.OUT_LOW)
+@rp2.asm_pio(sideset_init=rp2.PIO.OUT_LOW)
 def pio_fake_pps():
-    pull(block)                 # Pull the 'pulse length' (640_000-7=639_993 for 5ms at 128MHz)
+    pull(block)                 # Pull the 'pulse length' (640_000-6=639_994 for 5ms at 128MHz)
     mov(isr, osr)               # use ISR a 32-bit storage register
 
-    pull(block)                 # Pull the 'loop length' (128_000_000-pulse-8=127_359_994 for 1s at 128MHz)
+    pull(block)                 # Pull the 'loop length' (128_000_000-pulse-7=127_359_995 for 1s at 128MHz)
     mov(x, osr)
 
     wrap_target()
     mov(y, isr)
-    push(noblock)               # signal start of HIGH for optional DMA trigger
-    set(pins, 1)                # Drive output pin HIGH for pre-programmed 'pulse length'
+    push(noblock) .side(1)      # Drive output pin HIGH for pre-programmed 'pulse length'
     mov(isr, y)
 
     label("delay_pulse")
@@ -88,8 +87,7 @@ def pio_fake_pps():
     mov(x, osr)                 # 'A nonblocking PULL on an empty FIFO has the same effect as MOV OSR, X.'
     mov(y, isr)
 
-    push(noblock)               # signal start of HIGH for optional DMA trigger
-    set(pins, 0)                # Drive output pin LOW for re-programmable 'loop length'
+    push(noblock) .side(0)      # Drive output pin LOW for re-programmable 'loop length'
     mov(isr, y)
     mov(y, x)
 
@@ -190,26 +188,26 @@ if __name__ == "__main__":
     # PPS statemachine (used for gate timing)
     sm = []
     sm.append(rp2.StateMachine(0, pio_fake_pps, freq=128_000_000,
-                           set_base=Pin(FAKE_PPS_GPIO)))
-    sm[0].put(6_399_993)        # process time = 50ms
+                           sideset_base=Pin(FAKE_PPS_GPIO)))
+    sm[0].put(6_399_994)        # process time = 50ms
     '''
-    sm[0].put(12_799_992)       # gate time = 0.1s
+    sm[0].put(12_799_993)       # gate time = 0.1s
     gtime = 0.1
-    sm[0].put(25_599_992)       # gate time = 0.2s
+    sm[0].put(25_599_993)       # gate time = 0.2s
     gtime = 0.2
-    sm[0].put(63_999_992)       # gate time = 0.5s
+    sm[0].put(63_999_993)       # gate time = 0.5s
     gtime = 0.5
     '''
-    sm[0].put(127_999_992)      # gate time = 1s
+    sm[0].put(127_999_993)      # gate time = 1s
     gtime = 1.0
     '''
-    sm[0].put(639_999_992)      # gate time = 2s
+    sm[0].put(639_999_993)      # gate time = 2s
     gtime = 2.0
-    sm[0].put(1_279_999_992)    # gate time = 5s
+    sm[0].put(1_279_999_993)    # gate time = 5s
     gtime = 5.0
-    sm[0].put(1_279_999_992)    # gate time = 10s
+    sm[0].put(1_279_999_993)    # gate time = 10s
     gtime = 10.0
-    sm[0].put(2_559_999_992)    # gate time = 20s
+    sm[0].put(2_559_999_993)    # gate time = 20s
     gtime = 20.0
     '''
 
@@ -227,15 +225,15 @@ if __name__ == "__main__":
                            set_base=Pin(TRIGGER-1)))
     '''
     sm.append(rp2.StateMachine(2, pio_fake_pps, freq=128_000_000,
-                           set_base=Pin(TRIGGER-1)))
+                           sideset_base=Pin(TRIGGER-1)))
     '''
     # 1KHz output, 50% duty
-    sm[2].put(63993)           # Pulse = 50% duty
-    sm[2].put(63994)           # Loop  = 1KHz
+    sm[2].put(63994)           # Pulse = 50% duty
+    sm[2].put(63995)           # Loop  = 1KHz
     '''
     # 1MHz output, 50% duty
-    sm[2].put(61)              # Pulse = 50% duty
-    sm[2].put(54)              # Loop  = 1MHz
+    sm[2].put(62)              # Pulse = 50% duty
+    sm[2].put(55)              # Loop  = 1MHz
 
     # Configure DMA to toggle bit17 of GPIOx_CTRL to emulate gate
     dma_toggle = rp2.DMA()

@@ -156,18 +156,17 @@ def pio_relay():
     
     wrap()
 
-@rp2.asm_pio(set_init=rp2.PIO.OUT_LOW)
+@rp2.asm_pio(sideset_init=rp2.PIO.OUT_LOW)
 def pio_fake_pps():
-    pull(block)                 # Pull the 'pulse length' (640_000-7=639_993 for 5ms at 128MHz)
+    pull(block)                 # Pull the 'pulse length' (640_000-6=639_994 for 5ms at 128MHz)
     mov(isr, osr)               # use ISR a 32-bit storage register
 
-    pull(block)                 # Pull the 'loop length' (128_000_000-pulse-8=127_359_994 for 1s at 128MHz)
+    pull(block)                 # Pull the 'loop length' (128_000_000-pulse-7=127_359_995 for 1s at 128MHz)
     mov(x, osr)
 
     wrap_target()
     mov(y, isr)
-    push(noblock)               # signal start of HIGH for optional DMA trigger
-    set(pins, 1)                # Drive output pin HIGH for pre-programmed 'pulse length'
+    push(noblock) .side(1)      # Drive output pin HIGH for pre-programmed 'pulse length'
     mov(isr, y)
 
     label("delay_pulse")
@@ -177,8 +176,7 @@ def pio_fake_pps():
     mov(x, osr)                 # 'A nonblocking PULL on an empty FIFO has the same effect as MOV OSR, X.'
     mov(y, isr)
 
-    push(noblock)               # signal start of HIGH for optional DMA trigger
-    set(pins, 0)                # Drive output pin LOW for re-programmable 'loop length'
+    push(noblock) .side(0)      # Drive output pin LOW for re-programmable 'loop length'
     mov(isr, y)
     mov(y, x)
 
@@ -555,18 +553,19 @@ if __name__ == "__main__":
     for i in range(1):
         # Fake PPS output for testing, last SM of PIO0
         print("Enabling Fake PPS output")
-        testsm.append(rp2.StateMachine(4, pio_fake_pps, freq=128_000_000,
-                               set_base=Pin(FAKE_PPS_GPIO)))
-        testsm[i].put(639_993)          # Pulse = 5ms
-        testsm[i].put(127_359_994)      # Loop  = 1s
+        rp2.PIO(0).remove_program(pio_sync_gpclk)
+        testsm.append(rp2.StateMachine(3, pio_fake_pps, freq=128_000_000,
+                               sideset_base=Pin(FAKE_PPS_GPIO)))
+        testsm[i].put(639_994)          # Pulse = 5ms
+        testsm[i].put(127_359_995)      # Loop  = 1s
         '''
         # 1KHz output, 50% duty
-        testsm[i].put(63993)            # Pulse = 50% duty
-        testsm[i].put(63994)            # Loop  = 1KHz
+        testsm[i].put(63994)            # Pulse = 50% duty
+        testsm[i].put(63995)            # Loop  = 1KHz
 
         # 1MHz output, 50% duty
-        testsm[i].put(61)               # Pulse = 50% duty
-        testsm[i].put(54)               # Loop  = 1MHz
+        testsm[i].put(62)               # Pulse = 50% duty
+        testsm[i].put(55)               # Loop  = 1MHz
         '''
 
     for m in testsm:

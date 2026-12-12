@@ -572,29 +572,19 @@ if __name__ == "__main__":
         m.active(1)
 
     # configure multiple DMA to read 1us counter and restart them
-    dma_override = []
     dma_setdreq = []
     dma_timestamp = []
 
-    dma_override_ctrl = []
     dma_setdreq_ctrl = []
     dma_timestamp_ctrl = []
 
     for i in range(len(trigs)):
-        dma_override.append(rp2.DMA())
         dma_setdreq.append(rp2.DMA())
         dma_timestamp.append(rp2.DMA())
 
         # configure DMA to read current watchdog count when triggered
-        dma_override_ctrl.append(dma_override[i].pack_ctrl(
-            size=2,                         # 4-byte transfers
-            inc_read=False,
-            inc_write=False,
-            chain_to = dma_setdreq[i].channel,
-            enable=True))
-
         dma_setdreq_ctrl.append(dma_setdreq[i].pack_ctrl(
-            treq_sel=4+i,                   # DREQ_PIO0_RX0 (auto-switched to/from DREQ_PIO0_TX0)
+            treq_sel=i,                     # DREQ_PIO0_TX0 (auto-switched to/from DREQ_PIO0_RX0)
             size=2,                         # 4-byte transfers
             inc_read=False,
             inc_write=False,
@@ -605,7 +595,7 @@ if __name__ == "__main__":
             size=2,                         # 4-byte transfers
             inc_read=False,
             inc_write=False,
-            chain_to = dma_override[i].channel,
+            chain_to = dma_setdreq[i].channel,
             enable=True))
 
         # enable (in reverse order)
@@ -618,16 +608,9 @@ if __name__ == "__main__":
 
         dma_setdreq[i].config(
             read=dma_change_bit,                                    # sets to DREQ_PIO0_RXx
-            write=DMA_BASE+0x200c+(0x40*dma_setdreq[i].channel),    # atomic SET of CHx_CTRL_TRIG
+            write=DMA_BASE+0x100c+(0x40*dma_setdreq[i].channel),    # atomic XOR of CHx_CTRL_TRIG
             count=2,                                # 2x, so it waits for new DREQ token from PIO
             ctrl=dma_setdreq_ctrl[i],
-            trigger=False)
-
-        dma_override[i].config(
-            read=dma_change_bit,                                    # sets to DREQ_PIO0_TXx
-            write=DMA_BASE+0x300c+(0x40*dma_setdreq[i].channel),    # atomic CLEAR of CHx_CTRL_TRIG
-            count=1,
-            ctrl=dma_override_ctrl[i],
             trigger=True)
 
     # create timestamp objects

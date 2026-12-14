@@ -27,25 +27,28 @@ import rp2
 
 from sys import exit
 
-USE_CLK_GPOUT0 = False      # or use CLK_GPOUT1 instead
+TRIGGERS = [15,14]          # pico gpio15 (physical pin 20)
+#TRIGGERS = [15,14,13]
 
-RELAY_OFFSET = 5            # SM1 of PIO-1 block
-TRIGGER_OFFSET = 2          # SM2 of PIO-0 block
-
-TRIGGERS = [14,15]          # pico gpio15 (physical pin 20)
-#TRIGGERS = [14,15,16]
-
-INVERT = [True, False, False]
-GATE = True
+INVERT = [False, True, False]
 
 # optional test output, available if less than 4 triggers
-FAKE_PPS_GPIO = 13          # Pico GPIO13 (physical pin 17)
+FAKE_PPS_GPIO = 12          # Pico GPIO12 (physical pin 16)
+
+USE_CLK_GPOUT0 = False      # or use CLK_GPOUT1 instead
+COUNTER_MODE = False
+GATE = True
+
+RELAY_OFFSET = 5            # SM1 of PIO-1 block
 
 if 'W with' in uname().machine:
     FRACTIONAL_BITS = 6         # stock Pico-W/2W can not cope with 256MHz CPU
     USE_CLK_GPOUT0 = True       # GPIO21/CLK_GPOUT1 is already in use
 else:
     FRACTIONAL_BITS = 7
+
+# Uncomment to force RP2350 to run at 512MHz
+#FRACTIONAL_BITS = 8
 
 if 'RP2040' in uname().machine:
     print("Running on RP2040")
@@ -184,6 +187,23 @@ def pio_fake_pps():
     jmp(y_dec, "delay_loop")
     wrap()
 
+@rp2.asm_pio()
+def pio_counter():
+    set(x,0)
+
+    label("start")
+    wrap_target()
+    jmp(pin, "trigger")         # THE trigger, pin has gone high
+    wrap()                      # wraps in zero time
+
+    label("trigger")
+    jmp(x_dec, "dec_1")         # Dec X, jump not important
+    label("dec_1")
+
+    label("wait_for_low")
+    jmp(pin, "wait_for_low")
+    jmp("start")
+
 #---------------------------------------------
 
 TICKS_FR_PERIOD = 1 << (30 + FRACTIONAL_BITS)
@@ -215,10 +235,15 @@ class timestamp(object):
 
     def flush_fifos(self, sm_usec, sm_pio, purge=False):
         e = False
+
+        # pause Relay, whilst counting how many entries are used
+        sm_usec.active(0)
         c = sm_usec.rx_fifo()
-        if c == 4:
-            c += sm_usec.tx_fifo()
-        if c == 8:
+        c += sm_usec.tx_fifo()
+        sm_usec.active(1)
+
+        # If there are 4 or more, we has possibly overflowed
+        if c >= 4:
             e = True
 
         if purge:
@@ -378,13 +403,44 @@ def nudge_lock(sm):
 
 dma_trashcan = bytearray(4)
 
+dma_toggle_bit = bytearray(4)
+dma_toggle_bit[2] = 0x02        # equiv to 1 << 17
+
 dma_change_bit = bytearray(4)
 if 'RP2040' in uname().machine:
     dma_change_bit[2] = 0x02            # DREQ equiv to 0x04 << 15
 else:
     dma_change_bit[2] = 0x08            # DREQ equiv to 0x04 << 17
 
+def gate_handler(pin):
+    global gate_closed
+    '''
+    print("Interrupt triggered:", gate.value(), testsm[0].rx_fifo())
+    print("0x%8.8x" % mem32[IO_BANK0_BASE+0x4+(0x08*TRIGGERS[0])])
+    '''
+
+    if gate.value():
+        # read the count (X register)
+        testsm[1].active(0)
+        testsm[1].exec("mov(isr, x)")
+        testsm[1].exec("push()")
+        if testsm[1].rx_fifo():
+            count = ((testsm[1].get() ^ 0xFFFFFFFF) + 1) & 0xFFFFFFFF
+            print("Counter %d (%f s)" % (count, gate_time))
+            if count:
+                print("Frequency = %f Hz" % (count / gate_time))
+
+        # clear the count (X register)
+        testsm[1].exec("set(x,0)")
+        testsm[1].active(1)
+
+        gate_closed = True
+    else:
+        print()
+
 if __name__ == "__main__":
+    global testsm, gate, gate_time, gate_closed
+
     # set the CPU clock, to allow PIO cycle to match to 1us
     if FRACTIONAL_BITS == 7:
         if freq() != 256000000:
@@ -553,20 +609,96 @@ if __name__ == "__main__":
     for i in range(1):
         # Fake PPS output for testing, last SM of PIO0
         print("Enabling Fake PPS output")
+
+        if COUNTER_MODE:
+            # create IRQ to monitor/process when the gate triggers
+            gate_closed = False
+            gate = Pin(FAKE_PPS_GPIO, Pin.IN, Pin.PULL_DOWN)
+            gate.irq(trigger=Pin.IRQ_FALLING | Pin.IRQ_RISING, handler=gate_handler)
+
         rp2.PIO(0).remove_program(pio_sync_gpclk)
         testsm.append(rp2.StateMachine(3, pio_fake_pps, freq=128_000_000,
                                sideset_base=Pin(FAKE_PPS_GPIO)))
-        testsm[i].put(639_994)          # Pulse = 5ms
-        testsm[i].put(127_359_995)      # Loop  = 1s
-        '''
-        # 1KHz output, 50% duty
-        testsm[i].put(63994)            # Pulse = 50% duty
-        testsm[i].put(63995)            # Loop  = 1KHz
 
-        # 1MHz output, 50% duty
-        testsm[i].put(62)               # Pulse = 50% duty
-        testsm[i].put(55)               # Loop  = 1MHz
-        '''
+        if COUNTER_MODE:
+            # Counter Statemachine
+            testsm.append(rp2.StateMachine(4, pio_counter, freq=freq(),
+                                   jmp_pin=Pin(TRIGGERS[0])))
+
+            # ensure gate is 'open' to start with...
+            j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[0])
+            mem32[j] = (mem32[j] & 0xFFFDFFFF)
+
+            # Select gate time
+            #testsm[0].put(6_399_994)        # process time = 50ms
+            testsm[0].put(127_999_993)      # gate time = 1s
+            '''
+            testsm[0].put(12_799_993)       # gate time = 0.1s
+            gate_time = 0.1
+            testsm[0].put(25_599_993)       # gate time = 0.2s
+            gate_time = 0.2
+            testsm[0].put(63_999_993)       # gate time = 0.5s
+            gate_time = 0.5
+            '''
+            testsm[0].put(127_999_993)      # gate time = 1s
+            gate_time = 1.0
+            '''
+            testsm[0].put(639_999_993)      # gate time = 2s
+            gate_time = 2.0
+            testsm[0].put(1_279_999_993)    # gate time = 5s
+            gate_time = 5.0
+            testsm[0].put(1_279_999_993)    # gate time = 10s
+            gate_time = 10.0
+            testsm[0].put(2_559_999_993)    # gate time = 20s
+            gate_time = 20.0
+            '''
+
+            # Configure DMA to toggle bit17 of GPIOx_CTRL to emulate gate
+            dma_toggle = rp2.DMA()
+            dma_clear = rp2.DMA()
+
+            dma_toggle_ctrl = dma_toggle.pack_ctrl(
+                size=2,                         # 4-byte transfers
+                inc_read=False,
+                inc_write=False,
+                high_pri = True,
+                chain_to = dma_clear.channel,
+                enable=True)
+
+            dma_clear_ctrl = dma_clear.pack_ctrl(
+                treq_sel=7,                     # rate limit to DREQ_PIO0_RX3
+                size=2,                         # 4-byte transfers
+                inc_read=False,
+                inc_write=False,
+                high_pri = True,
+                chain_to = dma_toggle.channel,
+                enable=True)
+
+            dma_toggle.config(
+                read=dma_toggle_bit,                            # bit17 = 1 << 17
+                write=IO_BANK0_BASE+0x1004+(0x08*TRIGGERS[0]),  # atomic XOR of GPIOx_CTRL
+                count=1,
+                ctrl=dma_toggle_ctrl,
+                trigger=False)
+
+            dma_clear.config(
+                read=testsm[0],                 # read rx_fifo() to clear it,
+                write=dma_trashcan,             # discard data...
+                count=1,
+                ctrl=dma_clear_ctrl,
+                trigger=True)
+        else:
+            testsm[i].put(639_994)          # Pulse = 5ms
+            testsm[i].put(127_359_995)      # Loop  = 1s
+            '''
+            # 1KHz output, 50% duty
+            testsm[i].put(63994)            # Pulse = 50% duty
+            testsm[i].put(63995)            # Loop  = 1KHz
+
+            # 1MHz output, 50% duty
+            testsm[i].put(62)               # Pulse = 50% duty
+            testsm[i].put(55)               # Loop  = 1MHz
+            '''
 
     for m in testsm:
         m.active(1)
@@ -620,8 +752,9 @@ if __name__ == "__main__":
         timestamps.append(timestamp())
 
         # and 'open' gate for each
-        j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
-        mem32[j] = (mem32[j] & 0xFFFDFFFF)
+        if not COUNTER_MODE or i > 0:
+            j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
+            mem32[j] = (mem32[j] & 0xFFFDFFFF)
 
     '''
     sleep(2)
@@ -629,6 +762,16 @@ if __name__ == "__main__":
     for i in range(len(trigs)):
         print("flush %d: %d" % (i, timestamps[i].flush_fifos(relays[i], trigs[i])))
     '''
+
+    while COUNTER_MODE:
+        if gate_closed:
+            for i in range(len(trigs)):
+                #print(i, relays[i].rx_fifo(), trigs[i].rx_fifo())
+                for j in range(trigs[i].rx_fifo()):
+                    if timestamps[i].blend_fifos(relays[i], trigs[i]):
+                        print("%d : 0x%10.10x = %s" % (i, timestamps[i].value, timestamps[i].display()))
+                timestamps[i].flush_fifos(relays[i], trigs[i], True)
+            gate_closed = False
 
     while True:
         for i in range(len(trigs)):

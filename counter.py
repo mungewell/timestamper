@@ -28,7 +28,7 @@ import rp2
 from sys import exit
 
 TRIGGER = 15                # Pico GPIO15 (physical pin 20)
-FAKE_PPS_GPIO = 13          # Pico GPIO13 (physical pin 17)
+FAKE_PPS_GPIO = 12          # Pico GPIO12 (physical pin 16)
 
 if 'W with' in uname().machine:
     FRACTIONAL_BITS = 6         # stock Pico-W/2W can not cope with 256MHz CPU
@@ -125,22 +125,22 @@ dma_trashcan = bytearray(4)
 dma_toggle_bit = bytearray(4)
 dma_toggle_bit[2] = 0x02        # equiv to 1 << 17
 
-def pps_handler(pin):
+def gate_handler(pin):
     '''
-    print("Interrupt triggered:", pps.value(), sm[0].rx_fifo())
+    print("Interrupt triggered:", gate.value(), sm[0].rx_fifo())
     print("0x%8.8x" % mem32[IO_BANK0_BASE+0x4+(0x08*TRIGGER)])
     '''
 
-    if pps.value():
+    if gate.value():
         # read the count (X register)
         sm[1].active(0)
         sm[1].exec("mov(isr, x)")
         sm[1].exec("push()")
         if sm[1].rx_fifo():
             count = ((sm[1].get() ^ 0xFFFFFFFF) + 1) & 0xFFFFFFFF
-            print("Counter %d (%f s)" % (count, gtime))
+            print("Counter %d (%f s)" % (count, gate_time))
             if count:
-                print("Frequency = %f Hz" % (count / gtime))
+                print("Frequency = %f Hz" % (count / gate_time))
 
         # clear the count (X register)
         sm[1].exec("set(x,0)")
@@ -149,7 +149,7 @@ def pps_handler(pin):
         print()
 
 if __name__ == "__main__":
-    global pps, sm, gtime
+    global sm, gate, gate_time
 
     # set the CPU clock, to allow PIO cycle to match to 1us
     if FRACTIONAL_BITS == 7:
@@ -182,8 +182,8 @@ if __name__ == "__main__":
     print("CPU Freq:", freq())
 
     # create IRQ to monitor/process when the PPS triggers
-    pps = Pin(FAKE_PPS_GPIO, Pin.IN, Pin.PULL_DOWN)
-    pps.irq(trigger=Pin.IRQ_FALLING | Pin.IRQ_RISING, handler=pps_handler)
+    gate = Pin(FAKE_PPS_GPIO, Pin.IN, Pin.PULL_DOWN)
+    gate.irq(trigger=Pin.IRQ_FALLING | Pin.IRQ_RISING, handler=gate_handler)
 
     # PPS statemachine (used for gate timing)
     sm = []
@@ -192,23 +192,23 @@ if __name__ == "__main__":
     sm[0].put(6_399_994)        # process time = 50ms
     '''
     sm[0].put(12_799_993)       # gate time = 0.1s
-    gtime = 0.1
+    gate_time = 0.1
     sm[0].put(25_599_993)       # gate time = 0.2s
-    gtime = 0.2
+    gate_time = 0.2
     sm[0].put(63_999_993)       # gate time = 0.5s
-    gtime = 0.5
+    gate_time = 0.5
     '''
     sm[0].put(127_999_993)      # gate time = 1s
-    gtime = 1.0
+    gate_time = 1.0
     '''
     sm[0].put(639_999_993)      # gate time = 2s
-    gtime = 2.0
+    gate_time = 2.0
     sm[0].put(1_279_999_993)    # gate time = 5s
-    gtime = 5.0
+    gate_time = 5.0
     sm[0].put(1_279_999_993)    # gate time = 10s
-    gtime = 10.0
+    gate_time = 10.0
     sm[0].put(2_559_999_993)    # gate time = 20s
-    gtime = 20.0
+    gate_time = 20.0
     '''
 
     # Counter Statemachine

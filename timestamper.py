@@ -30,7 +30,7 @@ from sys import exit
 TRIGGERS = [15,14]          # pico gpio15 (physical pin 20)
 #TRIGGERS = [15,14,13]
 
-INVERT = [False, True, False]
+INVERT = [False, True, True]
 
 # optional test output, available if less than 4 triggers
 FAKE_PPS_GPIO = 12          # Pico GPIO12 (physical pin 16)
@@ -628,6 +628,8 @@ if __name__ == "__main__":
             # ensure gate is 'open' to start with...
             j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[0])
             mem32[j] = (mem32[j] & 0xFFFDFFFF)
+            j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[1])
+            mem32[j] = (mem32[j] & 0xFFFDFFFF)
 
             # Select gate time
             #testsm[0].put(6_399_994)        # process time = 50ms
@@ -655,9 +657,18 @@ if __name__ == "__main__":
 
             # Configure DMA to toggle bit17 of GPIOx_CTRL to emulate gate
             dma_toggle = rp2.DMA()
+            dma_toggle2 = rp2.DMA()
             dma_clear = rp2.DMA()
 
             dma_toggle_ctrl = dma_toggle.pack_ctrl(
+                size=2,                         # 4-byte transfers
+                inc_read=False,
+                inc_write=False,
+                high_pri = True,
+                chain_to = dma_toggle2.channel,
+                enable=True)
+
+            dma_toggle2_ctrl = dma_toggle2.pack_ctrl(
                 size=2,                         # 4-byte transfers
                 inc_read=False,
                 inc_write=False,
@@ -679,6 +690,13 @@ if __name__ == "__main__":
                 write=IO_BANK0_BASE+0x1004+(0x08*TRIGGERS[0]),  # atomic XOR of GPIOx_CTRL
                 count=1,
                 ctrl=dma_toggle_ctrl,
+                trigger=False)
+
+            dma_toggle2.config(
+                read=dma_toggle_bit,                            # bit17 = 1 << 17
+                write=IO_BANK0_BASE+0x1004+(0x08*TRIGGERS[1]),  # atomic XOR of GPIOx_CTRL
+                count=1,
+                ctrl=dma_toggle2_ctrl,
                 trigger=False)
 
             dma_clear.config(
@@ -752,7 +770,7 @@ if __name__ == "__main__":
         timestamps.append(timestamp())
 
         # and 'open' gate for each
-        if not COUNTER_MODE or i > 0:
+        if not COUNTER_MODE or i > 1:
             j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
             mem32[j] = (mem32[j] & 0xFFFDFFFF)
 
@@ -766,11 +784,19 @@ if __name__ == "__main__":
     while COUNTER_MODE:
         if gate_closed:
             for i in range(len(trigs)):
-                #print(i, relays[i].rx_fifo(), trigs[i].rx_fifo())
                 for j in range(trigs[i].rx_fifo()):
                     if timestamps[i].blend_fifos(relays[i], trigs[i]):
                         print("%d : 0x%10.10x = %s" % (i, timestamps[i].value, timestamps[i].display()))
                 timestamps[i].flush_fifos(relays[i], trigs[i], True)
+            if timestamps[0].prev is not None:
+                print("Freq:", 256_000_000 / ticks_diff_fr(timestamps[0].value, timestamps[0].prev))
+                if timestamps[1].value is not None:
+                    if ticks_diff_fr(timestamps[1].value, timestamps[0].value):
+                        print("Duty:", ticks_diff_fr(timestamps[1].value, timestamps[0].value)/ \
+                                ticks_diff_fr(timestamps[0].value, timestamps[0].prev))
+                    else:
+                        print("Duty=", ticks_diff_fr(timestamps[1].prev, timestamps[0].prev)/ \
+                                ticks_diff_fr(timestamps[0].value, timestamps[0].prev))
             gate_closed = False
 
     while True:

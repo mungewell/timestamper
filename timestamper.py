@@ -27,17 +27,16 @@ import rp2
 
 from sys import exit
 
+COUNTER_MODE = False
 TRIGGERS = [15,14]          # pico gpio15 (physical pin 20)
 #TRIGGERS = [15,14,13]
 
 INVERT = [False, True, True]
 
-# optional test output, available if less than 4 triggers
+# optional test output
 FAKE_PPS_GPIO = 12          # Pico GPIO12 (physical pin 16)
 
 USE_CLK_GPOUT0 = False      # or use CLK_GPOUT1 instead
-COUNTER_MODE = False
-GATE = True
 
 RELAY_OFFSET = 5            # SM1 of PIO-1 block
 
@@ -495,7 +494,7 @@ if __name__ == "__main__":
 
         # Invert the input trigger sense, via the GPIOx_CTRL register function
         j= IO_BANK0_BASE + 0x04 + (0x08 * TRIGGERS[i])
-        mem32[j] = (mem32[j] & 0xFFFCFFFF) + (INVERT[i] << 16) + (GATE << 17)
+        mem32[j] = (mem32[j] & 0xFFFCFFFF) + (INVERT[i] << 16) + (1 << 17)
 
     relays = []
     for i in range(len(trigs)):
@@ -788,13 +787,14 @@ if __name__ == "__main__":
                         print("%d : 0x%10.10x = %s" % (i, timestamps[i].value, timestamps[i].display()))
                 timestamps[i].flush_fifos(relays[i], trigs[i], True)
             if timestamps[0].prev is not None:
+                # process using the last recorded values
                 print("Freq:", 256_000_000 / ticks_diff_fr(timestamps[0].value, timestamps[0].prev))
-                if timestamps[1].value is not None:
+                if timestamps[1].prev is not None:
                     if ticks_diff_fr(timestamps[1].value, timestamps[0].value):
-                        print("Duty:", ticks_diff_fr(timestamps[1].value, timestamps[0].value)/ \
+                        print("Duty:", ticks_diff_fr(timestamps[1].prev, timestamps[0].prev)/ \
                                 ticks_diff_fr(timestamps[0].value, timestamps[0].prev))
                     else:
-                        print("Duty=", ticks_diff_fr(timestamps[1].prev, timestamps[0].prev)/ \
+                        print("Duty=", ticks_diff_fr(timestamps[1].value, timestamps[0].value)/ \
                                 ticks_diff_fr(timestamps[0].value, timestamps[0].prev))
             gate_closed = False
 

@@ -206,7 +206,7 @@ def pio_counter():
 
 #---------------------------------------------
 
-TICKS_FR_PERIOD = 1 << (30 + FRACTIONAL_BITS)
+TICKS_FR_PERIOD = 1 << 38
 TICKS_FR_MAX = TICKS_FR_PERIOD - 1
 TICKS_FR_HALF = TICKS_FR_PERIOD // 2
 
@@ -296,7 +296,7 @@ class timestamp(object):
             if self.locked is None:
                 # just store integer value
                 self.prev = self.value
-                self.value = usec_data << FRACTIONAL_BITS
+                self.value = usec_data << 8
             else:
                 if test_bit == self.locked:
                     # correct for late DMA
@@ -305,8 +305,8 @@ class timestamp(object):
 
                 # blend together
                 self.prev = self.value
-                self.value = (usec_data << FRACTIONAL_BITS) + \
-                        (pio_data & ((1 << FRACTIONAL_BITS) - 1))
+                self.value = (usec_data << 8) + \
+                        ((pio_data & ((1 << FRACTIONAL_BITS) - 1)) << (8-FRACTIONAL_BITS))
 
             return True
         return False
@@ -323,13 +323,13 @@ class timestamp(object):
                 neg = True
                 value = ticks_diff_fr(ref, self.value)
 
-        s_value = str(value >> FRACTIONAL_BITS)
+        s_value = str(value >> 8)
         if self.locked is None:
             return("%s%s" % ("-" if neg else "", s_value))
 
         return("%s%s.%s" % ("-" if neg else "", s_value, \
-                ("{:.9f}".format((value & ((1<<FRACTIONAL_BITS)-1)) * \
-                (1/(1<<FRACTIONAL_BITS)))).split(".")[1]))
+                ("{:.9f}".format((value & ((1<<8)-1)) * \
+                (1/(1<<8)))).split(".")[1]))
 
 #---------------------------------------------
 

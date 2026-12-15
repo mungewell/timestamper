@@ -274,7 +274,7 @@ class timestamp(object):
 
             if sm_pio.rx_fifo():
                 if sm_pio.rx_fifo():
-                    pio_data = sm_pio.get()
+                    pio_data = sm_pio.get() << (8-FRACTIONAL_BITS)
             else:
                 # something went very wrong...
                 print("Something bad happened!")
@@ -283,7 +283,7 @@ class timestamp(object):
 
         if usec_data is not None and pio_data is not None:
             # XOR the usec and PIO data, ie comapare odd/even of the lowest (whole) digit
-            test_bit = (usec_data & 1) ^ ((pio_data >> FRACTIONAL_BITS) & 1)
+            test_bit = (usec_data & 1) ^ ((pio_data >> 8) & 1)
             self.correlation = ((self.correlation & 0x7FFFFFFF) << 1) + test_bit
 
             if self.locked is None:
@@ -305,8 +305,7 @@ class timestamp(object):
 
                 # blend together
                 self.prev = self.value
-                self.value = (usec_data << 8) + \
-                        ((pio_data & ((1 << FRACTIONAL_BITS) - 1)) << (8-FRACTIONAL_BITS))
+                self.value = (usec_data << 8) + (pio_data & 0xFF )
 
             return True
         return False
